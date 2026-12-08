@@ -1,5 +1,6 @@
 import { deleteExpense } from '@/lib/api'
 import { baseProcedure } from '@/trpc/init'
+import { toTRPCGroupStateError } from '@/trpc/routers/groups/group-state-error'
 import { z } from 'zod'
 
 export const deleteGroupExpenseProcedure = baseProcedure
@@ -11,6 +12,10 @@ export const deleteGroupExpenseProcedure = baseProcedure
     }),
   )
   .mutation(async ({ input: { expenseId, groupId, participantId } }) => {
-    await deleteExpense(groupId, expenseId, participantId)
+    try {
+      await deleteExpense(groupId, expenseId, participantId)
+    } catch (error) {
+      throw toTRPCGroupStateError(error)
+    }
     return {}
   })

@@ -12,6 +12,45 @@ import { ExpenseFormValues, GroupFormValues } from '@/lib/schemas'
 // Re-exported for backwards compatibility with existing server-side importers.
 export { randomId }
 
+export class GroupClosedError extends Error {
+  constructor() {
+    super('This group is closed.')
+    this.name = 'GroupClosedError'
+  }
+}
+
+/** Throws `GroupClosedError` when the group has been closed. */
+export function assertGroupOpen(group: { closedAt?: Date | null }) {
+  if (group.closedAt) throw new GroupClosedError()
+}
+
+export async function closeGroup(groupId: string, participantId?: string) {
+  // One conditional update, so two concurrent requests cannot both succeed.
+  const { count } = await prisma.group.updateMany({
+    where: { id: groupId, closedAt: null },
+    data: { closedAt: new Date() },
+  })
+  if (count === 0) {
+    const group = await getGroup(groupId)
+    if (!group) throw new Error('Invalid group ID')
+    throw new Error('Group is already closed')
+  }
+  await logActivity(groupId, ActivityType.CLOSE_GROUP, { participantId })
+}
+
+export async function reopenGroup(groupId: string, participantId?: string) {
+  const { count } = await prisma.group.updateMany({
+    where: { id: groupId, closedAt: { not: null } },
+    data: { closedAt: null },
+  })
+  if (count === 0) {
+    const group = await getGroup(groupId)
+    if (!group) throw new Error('Invalid group ID')
+    throw new Error('Group is not closed')
+  }
+  await logActivity(groupId, ActivityType.REOPEN_GROUP, { participantId })
+}
+
 export async function createGroup(groupFormValues: GroupFormValues) {
   return prisma.group.create({
     data: {
@@ -44,6 +83,7 @@ export async function createExpense(
 ): Promise<Expense> {
   const group = await getGroup(groupId)
   if (!group) throw new Error(`Invalid group ID: ${groupId}`)
+  assertGroupOpen(group)
 
   for (const participant of [
     expenseFormValues.paidBy,
@@ -112,12 +152,24 @@ export async function createExpense(
   })
 }
 
+/**
+ * Rejects changes to an expense whose group is closed. The check is made on
+ * the expense's own group, so passing the id of another (open) group together
+ * with an expense of a closed group does not get around it.
+ */
+async function assertExpenseGroupOpen(expense: { groupId: string } | null) {
+  if (!expense) return
+  const group = await getGroup(expense.groupId)
+  if (group) assertGroupOpen(group)
+}
+
 export async function deleteExpense(
   groupId: string,
   expenseId: string,
   participantId?: string,
 ) {
   const existingExpense = await getExpense(groupId, expenseId)
+  await assertExpenseGroupOpen(existingExpense)
   await logActivity(groupId, ActivityType.DELETE_EXPENSE, {
     participantId,
     expenseId,
@@ -219,6 +271,7 @@ export async function updateExpense(
 
   const existingExpense = await getExpense(groupId, expenseId)
   if (!existingExpense) throw new Error(`Invalid expense ID: ${expenseId}`)
+  await assertExpenseGroupOpen(existingExpense)
 
   for (const participant of [
     expenseFormValues.paidBy,
@@ -564,6 +617,8 @@ async function createRecurringExpenses() {
         nextExpenseDate: {
           lte: utcDateFromLocal,
         },
+        // Paused while the group is closed; caught up after it is reopened.
+        currentFrameExpense: { group: { closedAt: null } },
       },
       include: {
         currentFrameExpense: {
