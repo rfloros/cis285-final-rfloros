@@ -3,6 +3,7 @@
 **Student:** Robert Floros (rfloros), University of Michigan–Dearborn
 **Feature:** F1 Close group. A Close/Reopen button, a "Closed" banner, and server-side rejection of new, edited and deleted expenses while a group is closed.
 
+
 ## What it does
 
 - A **Close group / Reopen group** button in the group header (closing asks for confirmation).
