@@ -44,6 +44,10 @@ function useSummary(activity: Activity, participantName?: string) {
     return <>{tr('groupDeletionScheduled')}</>
   } else if (activity.activityType == ActivityType.RESTORE_GROUP) {
     return <>{tr('groupRestored')}</>
+  } else if (activity.activityType == ActivityType.CLOSE_GROUP) {
+    return <>{tr('groupClosed')}</>
+  } else if (activity.activityType == ActivityType.REOPEN_GROUP) {
+    return <>{tr('groupReopened')}</>
   }
 }
 

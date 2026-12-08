@@ -1,10 +1,12 @@
 import { createTRPCRouter } from '@/trpc/init'
 import { activitiesRouter } from '@/trpc/routers/groups/activities'
 import { groupBalancesRouter } from '@/trpc/routers/groups/balances'
+import { closeGroupProcedure } from '@/trpc/routers/groups/close.procedure'
 import { createGroupProcedure } from '@/trpc/routers/groups/create.procedure'
 import { deleteGroupProcedure } from '@/trpc/routers/groups/delete.procedure'
 import { groupExpensesRouter } from '@/trpc/routers/groups/expenses'
 import { getGroupProcedure } from '@/trpc/routers/groups/get.procedure'
+import { reopenGroupProcedure } from '@/trpc/routers/groups/reopen.procedure'
 import { restoreGroupProcedure } from '@/trpc/routers/groups/restore.procedure'
 import { groupStatsRouter } from '@/trpc/routers/groups/stats'
 import { updateGroupProcedure } from '@/trpc/routers/groups/update.procedure'
@@ -24,4 +26,6 @@ export const groupsRouter = createTRPCRouter({
   update: updateGroupProcedure,
   delete: deleteGroupProcedure,
   restore: restoreGroupProcedure,
+  close: closeGroupProcedure,
+  reopen: reopenGroupProcedure,
 })

@@ -1,0 +1,174 @@
+@startuml architecture
+' Component diagram of the existing Spliit system (Next.js App Router + tRPC +
+' Prisma + PostgreSQL). Arrows point from caller to callee.
+'   solid arrow  = runtime call / request
+'   dashed arrow = compile-time use (shared validation schemas, types)
+'   <<F1>>       = planned for the "Close group" feature (docs/final/feature-plan.md)
+
+title Spliit - Existing System Architecture
+
+skinparam componentStyle uml2
+skinparam packageStyle rectangle
+skinparam nodesep 40
+skinparam ranksep 50
+
+actor "User\n(browser)" as user
+actor "Vercel Cron\n(daily 03:00)" as cron
+
+' ======================= Browser =======================
+package "Browser (client)" {
+  component "Client Components\n(src/app/**/page.client.tsx,\nforms, lists, stats charts)" as clientComp
+  component "Shared UI Components\n(src/components,\nsrc/components/ui - shadcn)" as uiComp
+  component "tRPC React Client\n(src/trpc/client.tsx,\nReact Query, httpBatchLink,\nsuperjson)" as trpcClient
+  database "localStorage\n(recent / starred groups,\nactive participant)" as localStore
+}
+
+' ======================= Next.js server =======================
+package "Next.js Server (Node.js)" {
+
+  package "Presentation - src/app" {
+    component "Pages & Layouts\n(Server Components:\nlayout.tsx, page.tsx)" as pages
+    component "cached-functions.ts\n(React cache)" as cachedFns
+    component "Server Actions\n(expense-form-actions.ts,\ncreate-from-receipt-\nbutton-actions.ts)" as serverActions
+  }
+
+  package "Route Handlers - src/app/**/route.ts" {
+    component "/api/trpc/[trpc]" as trpcRoute
+    component "/api/s3-upload" as s3Route
+    component "/api/cron/\npurge-deleted-groups" as cronRoute
+    component "/api/health\n(liveness, readiness)" as healthRoute
+    component "/groups/[groupId]/expenses/\nexport/{csv,json}" as exportRoute
+  }
+
+  package "API Layer - src/trpc" {
+    component "init.ts\n(context, baseProcedure,\nsuperjson Decimal)" as trpcInit
+    component "appRouter\n(routers/_app.ts)" as appRouter
+    component "groups router\n(get, getDetails, list, create,\nupdate, delete, restore,\nclose <<F1>>, reopen <<F1>>)" as groupsRouter
+    component "groups.expenses\n(list, get, create,\nupdate, delete)" as expensesRouter
+    component "groups.balances\n(list, forUser)" as balancesRouter
+    component "groups.stats\n(overview, monthExpenses,\ncategoryExpenses)" as statsRouter
+    component "groups.activities\n(list)" as activitiesRouter
+    component "categories\n(list)" as categoriesRouter
+  }
+
+  package "Domain / Service Layer - src/lib" {
+    component "schemas.ts\n(zod: groupFormSchema,\nexpenseFormSchema)" as schemas
+    component "api.ts\n(data access: groups, expenses,\ncategories, activities,\nrecurring expenses)" as api
+    component "balances.ts / totals.ts /\nmonthly-spending.ts / shares.ts" as calc
+    component "recurrence.ts" as recurrence
+    component "group-deletion.ts\n(purgeScheduledGroups)" as groupDeletion
+    component "health.ts" as health
+    component "env.ts / featureFlags.ts /\nlocale.ts / currency.ts" as config
+    component "openai.ts\n(OpenAI client factory)" as openaiLib
+    component "prisma.ts\n(PrismaClient singleton,\nPrismaPg adapter)" as prismaLib
+  }
+
+  package "Data Access - Prisma" {
+    component "Generated Prisma Client\n(src/generated/prisma)" as prismaClient
+  }
+}
+
+package "Prisma tooling (build / deploy time)" {
+  artifact "prisma/schema.prisma" as schemaFile
+  artifact "prisma/migrations" as migrations
+  component "Prisma CLI\n(migrate deploy, generate;\nprisma.config.ts)" as prismaCli
+}
+
+' ======================= External =======================
+database "PostgreSQL\n(Group, Participant, Expense,\nExpensePaidFor, Category,\nExpenseDocument,\nRecurringExpenseLink, Activity)" as db
+cloud "S3-compatible\nObject Storage" as s3
+cloud "OpenAI API" as openai
+cloud "Analytics\n(Plausible / Umami)" as analytics
+
+' ======================= Relationships =======================
+
+' -- Entry points
+user --> pages : HTTP GET (SSR)
+user --> clientComp : interacts
+cron --> cronRoute : GET + Bearer CRON_SECRET
+
+' -- Presentation
+pages --> clientComp : renders
+pages --> uiComp : renders
+pages --> cachedFns : getGroup (group layout)
+pages --> config : env, feature flags, locale
+cachedFns --> api : getGroup()
+clientComp --> uiComp : composes
+clientComp --> trpcClient : useQuery / useMutation
+clientComp --> serverActions : AI category / receipt extract
+clientComp --> localStore : read / write
+clientComp --> exportRoute : download link
+clientComp ..> schemas : zodResolver (client validation)
+uiComp ..> schemas : form value types
+uiComp --> s3Route : presigned upload request
+uiComp --> s3 : PUT file (presigned URL)
+clientComp --> analytics : page / event tracking
+
+' -- tRPC over HTTP
+trpcClient --> trpcRoute : HTTP /api/trpc\n(batched, superjson)
+trpcRoute --> appRouter : fetchRequestHandler
+trpcRoute --> trpcInit : createTRPCContext
+appRouter --> groupsRouter
+appRouter --> categoriesRouter
+groupsRouter --> expensesRouter
+groupsRouter --> balancesRouter
+groupsRouter --> statsRouter
+groupsRouter --> activitiesRouter
+
+' -- Procedures -> domain
+groupsRouter ..> schemas : input validation
+expensesRouter ..> schemas : input validation
+groupsRouter --> api
+expensesRouter --> api
+balancesRouter --> api
+balancesRouter --> calc : getBalances
+statsRouter --> api
+statsRouter --> calc : totals, monthly spending
+statsRouter --> config : feature flags
+activitiesRouter --> api
+categoriesRouter --> api
+
+' -- Server actions
+serverActions --> config : feature flags, env
+serverActions --> api : getCategories()
+serverActions --> openaiLib
+openaiLib --> openai : chat.completions
+
+' -- Other route handlers
+s3Route --> s3 : presign upload
+cronRoute --> groupDeletion
+groupDeletion --> prismaLib
+groupDeletion --> s3 : DeleteObject (documents)
+healthRoute --> health
+health --> prismaLib : SELECT 1
+exportRoute --> prismaLib : direct query\n(bypasses api.ts)
+exportRoute --> calc : shares (CSV)
+
+' -- Domain -> data
+api ..> schemas : form value types
+api --> recurrence : next recurring date
+api --> prismaLib
+calc ..> api : expense types
+prismaLib --> prismaClient
+prismaClient --> db : SQL via @prisma/adapter-pg\n(POSTGRES_PRISMA_URL)
+
+' -- Tooling
+prismaCli --> schemaFile : reads
+prismaCli --> prismaClient : generate
+prismaCli --> migrations : applies
+prismaCli --> db : migrate deploy\n(POSTGRES_URL_NON_POOLING)
+
+note right of trpcRoute
+  Main read/write path:
+  Client -> tRPC client -> /api/trpc
+  -> appRouter -> procedure
+  -> src/lib/api.ts -> Prisma -> PostgreSQL
+end note
+
+note bottom of exportRoute
+  CSV/JSON export and group purge
+  query Prisma directly rather than
+  going through api.ts.
+end note
+
+@enduml

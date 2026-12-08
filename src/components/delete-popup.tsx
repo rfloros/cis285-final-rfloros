@@ -1,5 +1,6 @@
 import { Trash2 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
+import { useState } from 'react'
 import { AsyncButton } from './async-button'
 import { Button } from './ui/button'
 import {
@@ -20,8 +21,9 @@ export function DeletePopup({
   className?: string
 }) {
   const t = useTranslations('ExpenseForm.DeletePopup')
+  const [open, setOpen] = useState(false)
   return (
-    <Dialog>
+    <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button variant="destructive" className={className}>
           <Trash2 className="w-4 h-4 mr-2" />
@@ -36,7 +38,15 @@ export function DeletePopup({
             type="button"
             variant="destructive"
             loadingContent="Deleting…"
-            action={onDelete}
+            // Close the dialog even when the delete is rejected (e.g. the
+            // group is closed), so the error toast is not hidden behind it.
+            action={async () => {
+              try {
+                await onDelete()
+              } finally {
+                setOpen(false)
+              }
+            }}
           >
             {t('yes')}
           </AsyncButton>
