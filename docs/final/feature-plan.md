@@ -57,16 +57,13 @@ The Prisma CLI applies `prisma/migrations` and generates the client during `npm 
 | `src/trpc/routers/groups/index.ts` | Register `close` and `reopen`. |
 | `src/trpc/routers/groups/expenses/create.procedure.ts`, `update.procedure.ts`, `delete.procedure.ts` | Turn `GroupClosedError` into `TRPCError({ code: 'FORBIDDEN' })`. |
 | `src/components/close-group-button.tsx` (new) | Close/Reopen toggle with a confirmation dialog. |
-| `src/app/groups/[groupId]/group-header.tsx` | Render `CloseGroupButton` next to `ShareButton`. |
+| `src/app/groups/[groupId]/group-header.tsx`, `group-tabs.tsx` | Render `CloseGroupButton` next to `ShareButton`. The layout must not squeeze the tab bar: the row wraps (`flex-wrap`) and the tabs keep their full width (`min-w-fit`), so all labels stay visible and the buttons move to a second line when there is no room. |
 | `src/app/groups/[groupId]/closed-group-notice.tsx` (new) | "Closed" banner, modelled on `delete-group-notice.tsx`. |
 | `src/app/groups/[groupId]/layout.client.tsx` | Render `<ClosedGroupNotice />` under `<DeleteGroupNotice />`. |
-| `src/app/groups/[groupId]/expenses/page.client.tsx`, `expense-list.tsx` | Hide "Create expense" and "Create from receipt" while closed. |
-| `src/app/groups/[groupId]/reimbursement-list.tsx` | Hide the "Mark as paid" link (it creates an expense) while closed. |
-| `src/app/groups/[groupId]/expenses/expense-form.tsx` | Disable Save and Delete while closed; show an error toast when the mutation is rejected (today `submit()` has no catch). |
+| `src/app/groups/[groupId]/expenses/expense-form.tsx`, `src/components/delete-popup.tsx` | Show the server's closed-group error as a toast on a rejected create, save or delete (no controls are disabled). `submit()` has no catch today. The delete popup closes after a rejected delete so the toast is visible. |
 | `src/app/groups/[groupId]/activity/activity-item.tsx` | Messages for `CLOSE_GROUP` / `REOPEN_GROUP`. |
 | `messages/en-US.json` (and the other locale files, which fall back to English) | `ClosedGroupNotice.*`, `CloseGroupButton.*`, `Activity.groupClosed`, `Activity.groupReopened`, error toast text. |
 | `src/lib/api.test.ts` | Unit tests for the guard and the recurring-expense filter. |
-| `e2e/group-management.spec.ts` | End-to-end test: close → banner → cannot add → reopen → can add. |
 
 ---
 
@@ -79,10 +76,10 @@ The Prisma CLI applies `prisma/migrations` and generates the client during `npm 
 - **When** a user clicks **Close group** and confirms
 - **Then** the group's `closedAt` is set to the current time, a `CLOSE_GROUP` activity is logged, and the button changes to **Reopen group**.
 
-**FR2 — Closed banner and read-only UI**
+**FR2 — Closed banner**
 - **Given** a closed group
 - **When** any page under `/groups/{groupId}` is loaded
-- **Then** a **Closed** banner (with the close date and a Reopen button) is shown, and the Create expense, Create from receipt, Mark as paid, Save and Delete expense controls are hidden or disabled. Viewing expenses, balances, stats, activity and exports still works.
+- **Then** a **Closed** banner (with the close date and a Reopen button) is shown, and viewing expenses, balances, stats, activity and exports still works; the expense controls stay visible and enabled, and any rejected change shows the server's error message (FR3).
 
 **FR3 — Server rejects expense changes**
 - **Given** a closed group
@@ -181,7 +178,8 @@ export async function reopenGroup(groupId: string, participantId?: string)
 
 - **`CloseGroupButton`** (`src/components/close-group-button.tsx`), rendered in `group-header.tsx` next to `ShareButton`, so it is visible on every group tab. Its label comes from `group.closedAt` ("Close group" / "Reopen group"). Close asks for confirmation first with a dialog (`components/ui/dialog.tsx`), since `confirm()` isn't used in this codebase; Reopen does not. It sends the active participant id from `useActiveUser(groupId)`, then `utils.groups.invalidate()`. Errors show a destructive toast.
 - **`ClosedGroupNotice`** (`src/app/groups/[groupId]/closed-group-notice.tsx`), a `Card` banner built like `DeleteGroupNotice`. It reads `useCurrentGroup()`, returns `null` unless `group.closedAt`, and shows "This group was closed on {date}. Expenses can't be added, edited or deleted." with a Reopen button. It is mounted in `layout.client.tsx`.
-- **Read-only controls.** Components read `useCurrentGroup().group?.closedAt`. The Create expense links (`page.client.tsx`, `expense-list.tsx`), `CreateFromReceiptButton` and the "Mark as paid" reimbursement link are hidden. In `expense-form.tsx` the Save button and `DeletePopup` are disabled. `submit()` gets a `catch` that shows the server's error message in a toast, so a stale tab gets clear feedback.
+- **Controls stay enabled.** Create expense, Create from receipt, Mark as paid, Save and Delete are not hidden or disabled while the group is closed. `expense-form.tsx` and the delete popup catch the `GroupClosedError` (`FORBIDDEN`) the server returns and show its message ("This group is closed. Reopen it to add, edit or delete expenses.", from `messages/en-US.json`) in a destructive toast. The form keeps its values, so nothing the user typed is lost, and the delete popup closes so the toast is visible.
+- **Header layout.** The header row (`group-header.tsx`) uses `flex-wrap`, and the tabs (`group-tabs.tsx`) use `min-w-fit`, so the Close/Reopen and Share buttons never clip the tab labels.
 - **Activity feed.** `activity-item.tsx` adds branches for the two new types, using the `Activity.groupClosed` / `Activity.groupReopened` messages.
 
 ### 4.5 Do recurring expenses need the guard? — **Yes**
@@ -213,3 +211,29 @@ prisma.recurringExpenseLink.findMany({
 5. reopening the group (`groups.reopen`, conditional UPDATE, `REOPEN_GROUP`, banner removed), followed by the catch-up of missed recurring expenses.
 
 `data-model.puml` and `architecture.puml` describe the existing system, but also show the F1 additions (`Group.closedAt`, `CLOSE_GROUP`/`REOPEN_GROUP`, `groups.close`/`groups.reopen`) marked `<<F1>>`.
+
+---
+
+## 5. Test results
+
+Run on 2026-12-08 with `npm test` (Jest, 44 suites, 542 tests, all passed; each test runs in two timezone projects) and `npm run check-types` (no errors). The tests below are in `src/lib/api.test.ts` (`closed groups (F1)`) and `src/trpc/routers/groups/group-state-error.test.ts`. The Jest tests mock Prisma. A separate manual run against the real database is listed at the end.
+
+| Requirement | Test | Result |
+|---|---|---|
+| FR1 Close a group | `closeGroup closes an open group and logs CLOSE_GROUP` | Pass |
+| FR1 Close a group (already closed / unknown) | `closeGroup rejects an unknown or already closed group without logging` | Pass |
+| FR3 / NFR1 Reject create | `createExpense rejects a closed group and writes nothing` | Pass |
+| FR3 Open groups unaffected | `createExpense still works on an open group` | Pass |
+| FR3 / NFR1 Reject update | `updateExpense rejects an expense of a closed group and writes nothing` | Pass |
+| FR3 / NFR1 Reject delete | `deleteExpense rejects an expense of a closed group and deletes nothing` | Pass |
+| NFR1 Check the expense's own group | `deleteExpense checks the expense's own group, not the groupId it was sent with` | Pass |
+| NFR1 Shared helper | `assertGroupOpen throws GroupClosedError only when closedAt is set` | Pass |
+| FR3 Server returns `FORBIDDEN` | `toTRPCGroupStateError maps GroupClosedError to FORBIDDEN with the closed message` | Pass |
+| FR1 / FR5 error codes | `toTRPCGroupStateError maps unknown groups to NOT_FOUND and state conflicts to CONFLICT` | Pass |
+| FR3 Error shown to the user | `isGroupClosedError is true only for FORBIDDEN tRPC errors` | Pass |
+| FR2 `closedAt` reaches the client | `getGroup returns closedAt ...` and `getGroup loads whole group rows ...` | Pass |
+| FR4 No recurring expenses while closed | `does not create recurring expenses for closed groups` | Pass |
+| FR5 Reopen a group | `reopenGroup reopens a closed group and logs REOPEN_GROUP; an open group is rejected` | Pass |
+| FR2 Closed banner; controls stay enabled | Manual check: banner shows; add, edit and delete are each rejected with an error message while closed, and work after reopening. | Manual check (not run by Claude; no browser available) |
+
+**Manual check against the real database** (script run once, then deleted): on the closed group `final-demo`, `createExpense`, `deleteExpense` and a delete that names a different group were all rejected with `GroupClosedError`, and the expense count did not change. After `reopenGroup`, create and delete worked; a second `closeGroup` failed with "Group is already closed".
