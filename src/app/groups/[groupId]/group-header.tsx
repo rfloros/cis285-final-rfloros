@@ -2,6 +2,7 @@
 
 import { GroupTabs } from '@/app/groups/[groupId]/group-tabs'
 import { ShareButton } from '@/app/groups/[groupId]/share-button'
+import { CloseGroupButton } from '@/components/close-group-button'
 import { Skeleton } from '@/components/ui/skeleton'
 import Link from 'next/link'
 import { useCurrentGroup } from './current-group-context'
@@ -21,9 +22,14 @@ export const GroupHeader = () => {
         </Link>
       </h1>
 
-      <div className="flex gap-2 justify-between">
+      <div className="flex flex-wrap gap-2 justify-between">
         <GroupTabs groupId={groupId} />
-        {group && <ShareButton group={group} />}
+        {group && (
+          <div className="flex gap-2 ml-auto">
+            <CloseGroupButton group={group} iconOnlyFromMd />
+            <ShareButton group={group} />
+          </div>
+        )}
       </div>
     </div>
   )

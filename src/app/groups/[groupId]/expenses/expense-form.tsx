@@ -34,6 +34,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { useToast } from '@/components/ui/use-toast'
 import { RecurrenceRule, SplitMode } from '@/generated/prisma/browser'
 import { Locale } from '@/i18n/request'
 import { useAnalytics } from '@/lib/analytics/context'
@@ -43,6 +44,7 @@ import {
   convertToOriginalCurrency,
 } from '@/lib/currency-conversion'
 import { RuntimeFeatureFlags } from '@/lib/featureFlags'
+import { isGroupClosedError } from '@/lib/group-closed-error'
 import { useActiveUser, useCurrencyRate } from '@/lib/hooks'
 import { randomId } from '@/lib/random'
 import {
@@ -191,6 +193,7 @@ export function ExpenseForm({
   runtimeFeatureFlags: RuntimeFeatureFlags
 }) {
   const t = useTranslations('ExpenseForm')
+  const { toast } = useToast()
   const locale = useLocale() as Locale
   const isCreate = expense === undefined
   const searchParams = useSearchParams()
@@ -346,7 +349,17 @@ export function ExpenseForm({
       // still be saved with a rate but no amount to apply it to.
       delete values.conversionRate
     }
-    return onSubmit(values, activeUserId ?? undefined)
+    try {
+      await onSubmit(values, activeUserId ?? undefined)
+    } catch (error) {
+      toast({
+        title: t('ErrorToast.title'),
+        description: isGroupClosedError(error)
+          ? t('ErrorToast.groupClosed')
+          : t('ErrorToast.description'),
+        variant: 'destructive',
+      })
+    }
   }
 
   const [isIncome, setIsIncome] = useState(Number(form.getValues().amount) < 0)
@@ -1503,7 +1516,17 @@ export function ExpenseForm({
                   { event: 'expense: delete', props: {} },
                   `/groups/${group.id}/expenses`,
                 )
-                await onDelete(activeUserId ?? undefined)
+                try {
+                  await onDelete(activeUserId ?? undefined)
+                } catch (error) {
+                  toast({
+                    title: t('ErrorToast.title'),
+                    description: isGroupClosedError(error)
+                      ? t('ErrorToast.groupClosed')
+                      : t('ErrorToast.description'),
+                    variant: 'destructive',
+                  })
+                }
               }}
             ></DeletePopup>
           )}
