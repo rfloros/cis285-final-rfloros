@@ -1,0 +1,126 @@
+@startuml sequence
+' F1 "Close group": closing a group, then an expense write being rejected
+' while it is closed. Names match the planned files in docs/final/feature-plan.md.
+
+title F1 Close group - close, rejected writes, recurring skip, reopen
+
+autonumber
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+
+actor User
+participant "CloseGroupButton\n(close-group-button.tsx)" as Btn
+participant "ClosedGroupNotice\n(closed-group-notice.tsx)" as Banner
+participant "ExpenseForm\n(expense-form.tsx)" as Form
+participant "tRPC React client\n(src/trpc/client.tsx)" as Client
+participant "/api/trpc/[trpc]\n(route.ts)" as Route
+participant "closeGroupProcedure /\ncreateGroupExpenseProcedure" as Proc
+participant "src/lib/api.ts" as Api
+participant "src/lib/prisma.ts" as Prisma
+database "PostgreSQL" as DB
+
+== Close the group ==
+User -> Btn : click "Close group", confirm
+Btn -> Client : groups.close.mutateAsync({ groupId, participantId })
+Client -> Route : POST /api/trpc/groups.close (superjson)
+Route -> Proc : closeGroupProcedure
+Proc -> Proc : zod: groupId min(1), participantId optional
+Proc -> Api : closeGroup(groupId, participantId)
+Api -> Prisma : group.updateMany(where id, closedAt null;\ndata closedAt = now)
+Prisma -> DB : UPDATE "Group" SET "closedAt" = now()\nWHERE id = $1 AND "closedAt" IS NULL
+DB --> Prisma : rows updated (count)
+alt count = 0
+  Api --> Proc : throw (not found / already closed)
+  Proc --> Client : TRPCError NOT_FOUND / CONFLICT
+  Client --> Btn : error -> toast
+else count = 1
+  Api -> Prisma : activity.create(CLOSE_GROUP)
+  Prisma -> DB : INSERT INTO "Activity"
+  Api --> Proc : ok
+  Proc --> Client : {}
+  Client --> Btn : success
+  Btn -> Client : utils.groups.invalidate()
+  Client -> Route : GET groups.get (refetch)
+  Route --> Client : group { closedAt: <date> }
+  Client --> Banner : group.closedAt set
+  Banner --> User : "Closed" banner with Reopen button;\nAdd / Edit / Delete expense controls hidden or disabled
+end
+
+== Expense write while closed (stale tab or direct API call) ==
+User -> Form : submit new expense
+Form -> Form : zodResolver(expenseFormSchema)
+Form -> Client : groups.expenses.create.mutateAsync(...)
+Client -> Route : POST /api/trpc/groups.expenses.create
+Route -> Proc : createGroupExpenseProcedure
+Proc -> Proc : zod: expenseFormSchema
+Proc -> Api : createExpense(values, groupId, ...)
+Api -> Prisma : getGroup(groupId)
+Prisma -> DB : SELECT "Group" + participants
+DB --> Prisma : group { closedAt: <date> }
+Api -> Api : assertGroupOpen(group)
+Api --> Proc : throw GroupClosedError
+note right of Api
+  Nothing is written:
+  no Activity row, no Expense row.
+  updateExpense / deleteExpense run the
+  same check on the expense's own group.
+end note
+Proc --> Client : TRPCError FORBIDDEN\n"This group is closed."
+Client --> Form : mutation error
+Form --> User : error toast, form stays open
+
+== Expense update / delete while closed ==
+User -> Form : save edit or confirm delete
+Form -> Client : groups.expenses.update / delete.mutateAsync(...)
+Client -> Route : POST /api/trpc/groups.expenses.update | delete
+Route -> Proc : update / delete procedure
+Proc -> Api : updateExpense / deleteExpense(groupId, expenseId, ...)
+Api -> Prisma : getExpense(expenseId)
+Prisma -> DB : SELECT "Expense" + group
+DB --> Prisma : expense { groupId, group.closedAt }
+Api -> Api : require expense.groupId = groupId\nthen assertGroupOpen(expense's group)
+Api --> Proc : throw GroupClosedError
+Proc --> Client : TRPCError FORBIDDEN "This group is closed."
+Client --> Form : mutation error
+Form --> User : error toast, nothing changed
+
+== Recurring expenses while closed ==
+User -> Client : open any group's expense list
+Client -> Route : GET /api/trpc/groups.expenses.list
+Route -> Api : getGroupExpenses(groupId)
+Api -> Api : createRecurringExpenses()
+Api -> Prisma : recurringExpenseLink.findMany(\nnextExpenseCreatedAt null, nextExpenseDate <= today,\ncurrentFrameExpense.group.closedAt null)
+Prisma -> DB : SELECT due links WHERE group is open
+DB --> Prisma : links of open groups only
+note right of Api
+  A closed group's due link is not returned,
+  so no new occurrence is inserted (series paused).
+end note
+Api --> Client : expenses (closed group unchanged)
+
+== Reopen the group ==
+User -> Btn : click "Reopen group"
+Btn -> Client : groups.reopen.mutateAsync({ groupId, participantId })
+Client -> Route : POST /api/trpc/groups.reopen
+Route -> Proc : reopenGroupProcedure
+Proc -> Api : reopenGroup(groupId, participantId)
+Api -> Prisma : group.updateMany(where id, closedAt not null;\ndata closedAt = null)
+Prisma -> DB : UPDATE "Group" SET "closedAt" = NULL\nWHERE id = $1 AND "closedAt" IS NOT NULL
+DB --> Prisma : rows updated (count)
+alt count = 1
+  Api -> Prisma : activity.create(REOPEN_GROUP)
+  Prisma -> DB : INSERT INTO "Activity"
+  Api --> Proc : ok
+  Proc --> Client : {}
+  Client --> Banner : group.closedAt = null (after refetch)
+  Banner --> User : banner removed, expense controls enabled
+else count = 0
+  Api --> Proc : throw (not found / already open)
+  Proc --> Client : TRPCError NOT_FOUND / CONFLICT
+end
+note over Api, DB
+  Next time an expense list loads, the existing catch-up loop
+  creates the recurring expenses missed while the group was closed.
+end note
+
+@enduml

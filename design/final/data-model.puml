@@ -1,0 +1,161 @@
+@startuml data-model
+' Data model generated from prisma/schema.prisma (PostgreSQL via Prisma).
+' <<PK>> = primary key, <<FK>> = foreign key backed by a Prisma @relation,
+' <<unique>> = @unique. Fields marked "(no FK)" hold an id but have no
+' relation/constraint in the schema. <<F1>> = planned addition for the
+' "Close group" feature (docs/final/feature-plan.md), not yet in the schema.
+
+title Spliit Data Model (prisma/schema.prisma)
+
+hide empty methods
+skinparam classAttributeIconSize 0
+skinparam linetype ortho
+
+' ---------- Enums ----------
+
+enum SplitMode {
+  EVENLY
+  BY_SHARES
+  BY_PERCENTAGE
+  BY_AMOUNT
+}
+
+enum RecurrenceRule {
+  NONE
+  DAILY
+  WEEKLY
+  MONTHLY
+  YEARLY
+}
+
+enum ActivityType {
+  UPDATE_GROUP
+  CREATE_EXPENSE
+  UPDATE_EXPENSE
+  DELETE_EXPENSE
+  SCHEDULE_GROUP_DELETION
+  RESTORE_GROUP
+  CLOSE_GROUP <<F1>>
+  REOPEN_GROUP <<F1>>
+}
+
+' ---------- Models ----------
+
+class Group {
+  <<PK>> id : String
+  name : String
+  information : String? <<Text>>
+  currency : String = "$"
+  currencyCode : String?
+  createdAt : DateTime = now()
+  deleteAt : DateTime?
+  closedAt : DateTime? <<F1>>
+}
+
+class Participant {
+  <<PK>> id : String
+  name : String
+  <<FK>> groupId : String
+}
+
+class Category {
+  <<PK>> id : Int <<autoincrement>>
+  grouping : String
+  name : String
+}
+
+class Expense {
+  <<PK>> id : String
+  <<FK>> groupId : String
+  expenseDate : Date = CURRENT_DATE
+  title : String
+  <<FK>> categoryId : Int = 0
+  amount : Int
+  originalAmount : Int?
+  originalCurrency : String?
+  conversionRate : Decimal?
+  <<FK>> paidById : String
+  isReimbursement : Boolean = false
+  splitMode : SplitMode = EVENLY
+  createdAt : DateTime = now()
+  notes : String?
+  recurrenceRule : RecurrenceRule? = NONE
+  recurringExpenseLinkId : String? (no FK)
+}
+
+class ExpensePaidFor {
+  <<PK, FK>> expenseId : String
+  <<PK, FK>> participantId : String
+  shares : Int = 1
+}
+
+class ExpenseDocument {
+  <<PK>> id : String
+  url : String
+  width : Int
+  height : Int
+  <<FK>> expenseId : String?
+}
+
+class RecurringExpenseLink {
+  <<PK>> id : String
+  groupId : String (no FK, indexed)
+  <<FK, unique>> currentFrameExpenseId : String
+  nextExpenseCreatedAt : DateTime?
+  nextExpenseDate : DateTime
+  anchorDay : Int? (1-31)
+}
+
+class Activity {
+  <<PK>> id : String
+  <<FK>> groupId : String
+  time : DateTime = now()
+  activityType : ActivityType
+  participantId : String? (no FK)
+  expenseId : String? (no FK)
+  data : String?
+}
+
+' ---------- Relationships ----------
+
+Group "1" *-- "0..*" Participant : participants\n(cascade delete)
+Group "1" *-- "0..*" Expense : expenses\n(cascade delete)
+Group "1" *-- "0..*" Activity : activities\n(cascade delete)
+
+Participant "1" -- "0..*" Expense : paidBy / expensesPaidBy\n(cascade delete)
+
+Expense "1" *-- "0..*" ExpensePaidFor : paidFor\n(cascade delete)
+Participant "1" -- "0..*" ExpensePaidFor : expensesPaidFor\n(cascade delete)
+
+Category "0..1" -- "0..*" Expense : category
+
+Expense "0..1" o-- "0..*" ExpenseDocument : documents
+
+Expense "1" -- "0..1" RecurringExpenseLink : currentFrameExpense /\nrecurringExpenseLink\n(cascade delete)
+
+' ---------- Enum usage ----------
+
+Expense ..> SplitMode : splitMode
+Expense ..> RecurrenceRule : recurrenceRule
+Activity ..> ActivityType : activityType
+
+note bottom of ExpensePaidFor
+  Join table for the many-to-many
+  Expense <-> Participant "paid for" split.
+  Composite PK (expenseId, participantId).
+end note
+
+note bottom of RecurringExpenseLink
+  Points only at the current frame expense;
+  the next expense is intentionally not linked.
+  @@index([groupId])
+  @@index([groupId, nextExpenseCreatedAt, nextExpenseDate desc])
+end note
+
+note bottom of Activity
+  participantId / expenseId are plain strings
+  (no relation), so log entries survive
+  deletion of the referenced row.
+end note
+
+@enduml
