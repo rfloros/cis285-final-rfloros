@@ -1,20 +1,52 @@
-# CIS 285 Final Project
+# CIS 285 Final Project: Close Group (F1)
 
-**Name:** Robert Floros (rfloros)
-**Feature:** F1, Close group. A Close/Reopen button, a "Closed" banner, and server-side rejection of new, edited and deleted expenses while a group is closed.
+**Student:** Robert Floros (rfloros), University of Michigan–Dearborn
+**Feature:** F1 Close group. A Close/Reopen button, a "Closed" banner, and server-side rejection of new, edited and deleted expenses while a group is closed.
 
-**How to try it:** Create a Codespace on `main`, wait for setup to finish, open port 3000, and go to `/groups/final-demo`. You'll see the Closed banner. Try adding, editing or deleting an expense (the server rejects it with an error message). Click **Reopen group** and the same actions work. Click **Close group** to freeze it again.
 
-**Links:**
+## What it does
+
+- A **Close group / Reopen group** button in the group header (closing asks for confirmation).
+- A **Closed** banner on every group page, showing the close date and a Reopen button.
+- While a group is closed, the **server rejects** creating, editing and deleting expenses (`FORBIDDEN`, "This group is closed."). The check lives in `src/lib/api.ts`, so it also holds for requests sent directly to the API. The UI shows the server's error message.
+- Recurring expenses are not generated for closed groups.
+- Closing and reopening are recorded in the group's Activity log.
+
+## Try it
+
+1. Create a Codespace on `main` (**Code → Codespaces → Create codespace on main**) and wait 5–10 minutes. Setup installs dependencies, applies the migrations and seeds the demo group automatically.
+2. Open port 3000 from the **Ports** tab. If you see a 502, wait a minute and refresh (or stop and re-add the port forward).
+3. Go to `/groups/final-demo`. The group is closed, so you'll see the **Closed** banner.
+4. Try to add, edit or delete an expense. The server rejects each one with an error message.
+5. Click **Reopen group**. The same actions now work. Click **Close group** to freeze it again.
+
+If `/groups/final-demo` says the group doesn't exist, run `npm run seed:demo` and reload.
+
+## How it was built
+
+- **Database:** new nullable `Group.closedAt` timestamp and two new `ActivityType` values (`CLOSE_GROUP`, `REOPEN_GROUP`). Migration: `add_group_closed_at`.
+- **API:** new tRPC procedures `groups.close` and `groups.reopen`, and an `assertGroupOpen` guard in the create, update and delete expense paths.
+- **UI:** a Close/Reopen button, a Closed banner, and error toasts on rejected changes. Text is in `messages/en-US.json`.
+- The full list of changed files is in section 2 of the plan.
+
+## Tests
+
+Run `npm test` and `npm run check-types`. The new unit tests are in `src/lib/api.test.ts` and `src/trpc/routers/groups/group-state-error.test.ts`. The requirement-by-requirement results are in section 5 of the plan.
+
+## Project documents
+
 - Feature plan: [docs/final/feature-plan.md](docs/final/feature-plan.md)
 - Diagrams: [architecture](design/final/architecture.puml), [data model](design/final/data-model.puml), [sequence](design/final/sequence.puml)
 - AI log: [AI_LOG.md](AI_LOG.md)
-- Pull request: https://github.com/rfloros/cis285-final-rfloros/pull/1
+- Feature pull request: https://github.com/rfloros/cis285-final-rfloros/pull/1
 
-**Credit:** This project is built on [Spliit](https://github.com/spliit-app/spliit), an MIT-licensed open-source expense-sharing app. The original LICENSE is kept in this repo.
+## Credit
 
+This project is built on [Spliit](https://github.com/spliit-app/spliit), an MIT-licensed open-source expense-sharing app by Sebastien Castiel and contributors. The original [LICENSE](./LICENSE) is kept in this repository.
 
-# CIS 285 Final Project Starter (Spliit)
+---
+
+# Starter template and original Spliit README
 
 This repository is the **starter template** for the CIS 285 Software Engineering Tools final project at the University of Michigan–Dearborn. It contains [Spliit](https://github.com/spliit-app/spliit) (MIT License, by Sebastien Castiel and contributors), copied from upstream commit [`f293974`](https://github.com/spliit-app/spliit/commit/f293974bb3f0da063c1ced76a4abeb48eddee1e3) (Nov 12, 2026), plus a dev container set up for GitHub Codespaces.
 
